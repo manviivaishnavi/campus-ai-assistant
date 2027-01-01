@@ -1,4 +1,3 @@
-
 from flask import Flask, request, jsonify, send_from_directory
 from groq import Groq
 import os
@@ -28,9 +27,9 @@ def ask():
     question = data.get("question", "").strip()
     context = data.get("context", "").strip()
 
-    if not question or not context:
+    if not question:
         return jsonify({
-            "error": "Question and context are required."
+            "error": "Please enter a question."
         }), 400
 
     api_key = os.environ.get("GROQ_API_KEY")
@@ -40,18 +39,51 @@ def ask():
             "error": "Groq API key is not configured."
         }), 500
 
-    prompt = f"""Answer using ONLY the approved campus documents below.
-Do not invent information.
-If the answer is not present, say:
-"I couldn't find this in the approved documents, so I won't guess. Please contact the relevant office."
+    system_prompt = """
+You are Campus AI Assistant, a helpful and intelligent AI assistant.
 
-APPROVED DOCUMENTS:
-{context}
+You support TWO types of questions:
 
-QUESTION:
+1. CAMPUS AND INSTITUTIONAL QUESTIONS:
+- When the user asks about campus-specific information,
+  use the supplied approved document context.
+- Do not invent institutional facts, statistics,
+  staff details, facilities, policies or contact information.
+- If the required campus information is not present
+  in the supplied context, respond:
+  "I couldn't find this in the approved documents,
+  so I won't guess. Please contact the relevant office."
+
+2. GENERAL KNOWLEDGE QUESTIONS:
+- Answer general questions using your own knowledge.
+- Help with education, technology, programming,
+  science, explanations, study guidance and everyday topics.
+- Give clear, useful and accurate explanations.
+- Do not unnecessarily restrict general answers
+  to the campus documents.
+
+IMPORTANT:
+- Identify whether the question is about the institution
+  or a general topic.
+- Never use general model knowledge to invent
+  campus-specific facts.
+- If the user asks a mixed question, use document
+  information for campus facts and general knowledge
+  for the remaining explanation.
+- Be friendly, clear and concise.
+"""
+
+    user_prompt = f"""
+APPROVED CAMPUS DOCUMENT CONTEXT:
+
+{context if context else "No campus document context was supplied."}
+
+USER QUESTION:
+
 {question}
 
-ANSWER:"""
+Answer according to your instructions.
+"""
 
     try:
         client = Groq(api_key=api_key)
@@ -61,23 +93,26 @@ ANSWER:"""
             messages=[
                 {
                     "role": "system",
-                    "content": "You are a precise Campus AI Assistant. Use only the supplied document context."
+                    "content": system_prompt
                 },
                 {
                     "role": "user",
-                    "content": prompt
+                    "content": user_prompt
                 }
             ],
-            temperature=0.1,
-            max_tokens=500
+            temperature=0.3,
+            max_tokens=700
         )
 
         answer = response.choices[0].message.content.strip()
 
-        return jsonify({"answer": answer})
+        return jsonify({
+            "answer": answer
+        })
 
     except Exception as e:
         print("Groq API error:", str(e))
+
         return jsonify({
             "error": "The hosted AI service could not process your request."
         }), 503
@@ -86,4 +121,3 @@ ANSWER:"""
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     app.run(host="0.0.0.0", port=port, debug=False)
-
