@@ -1,11 +1,11 @@
+
 from flask import Flask, request, jsonify, send_from_directory
-import requests
+from groq import Groq
 import os
 
 app = Flask(__name__)
 
-HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
-HF_MODEL = "meta-llama/Llama-3.2-3B-Instruct"
+GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 @app.route("/")
@@ -18,13 +18,13 @@ def home():
 
 @app.route("/api/document")
 def document():
-    # No default campus document file is currently configured.
     return jsonify({"title": "", "text": ""})
 
 
 @app.route("/api/ask", methods=["POST"])
 def ask():
     data = request.get_json(silent=True) or {}
+
     question = data.get("question", "").strip()
     context = data.get("context", "").strip()
 
@@ -33,18 +33,19 @@ def ask():
             "error": "Question and context are required."
         }), 400
 
-    token = os.environ.get("HF_TOKEN")
+    api_key = os.environ.get("GROQ_API_KEY")
 
-    if not token:
+    if not api_key:
         return jsonify({
-            "error": "Hugging Face API token is not configured."
+            "error": "Groq API key is not configured."
         }), 500
 
-    prompt = f"""Answer using ONLY the campus documents below.
+    prompt = f"""Answer using ONLY the approved campus documents below.
 Do not invent information.
-If the answer is not present, say so.
+If the answer is not present, say:
+"I couldn't find this in the approved documents, so I won't guess. Please contact the relevant office."
 
-DOCUMENTS:
+APPROVED DOCUMENTS:
 {context}
 
 QUESTION:
@@ -53,43 +54,36 @@ QUESTION:
 ANSWER:"""
 
     try:
-        response = requests.post(
-            HF_API_URL,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json"
-            },
-            json={
-                "model": HF_MODEL,
-                "messages": [
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.1,
-                "max_tokens": 500
-            },
-            timeout=120
+        client = Groq(api_key=api_key)
+
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a precise Campus AI Assistant. Use only the supplied document context."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            temperature=0.1,
+            max_tokens=500
         )
 
-        response.raise_for_status()
-        result = response.json()
-
-        answer = result["choices"][0]["message"]["content"].strip()
+        answer = response.choices[0].message.content.strip()
 
         return jsonify({"answer": answer})
 
-    except requests.exceptions.RequestException as e:
-        print("Hugging Face API error:", str(e))
+    except Exception as e:
+        print("Groq API error:", str(e))
         return jsonify({
             "error": "The hosted AI service could not process your request."
         }), 503
-
-    except (KeyError, IndexError, TypeError, ValueError) as e:
-        print("Unexpected API response:", str(e))
-        return jsonify({
-            "error": "Unexpected response from the AI service."
-        }), 502
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     app.run(host="0.0.0.0", port=port, debug=False)
+
